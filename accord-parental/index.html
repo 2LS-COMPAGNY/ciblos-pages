@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Ciblos : accord parental</title>
+  <style>
+    :root {
+      --bleu: #0B2545; --vert: #1FB57A; --vert-fonce: #0E7A50;
+      --vert-clair: #CDEFE0; --gris: #5A6B85; --rouge: #B3261E;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--bleu); background: #F4F7FB; line-height: 1.55;
+    }
+    header { background: var(--bleu); color: #fff; padding: 18px 20px; }
+    header strong { font-size: 1.35rem; letter-spacing: .02em; }
+    main {
+      max-width: 620px; margin: 24px auto; background: #fff; border-radius: 14px;
+      padding: 24px 22px; box-shadow: 0 2px 10px rgba(11, 37, 69, .08);
+    }
+    h1 { font-size: 1.4rem; margin-top: 0; }
+    ul { padding-left: 1.2rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+    button {
+      font: inherit; font-weight: 700; padding: 12px 18px; border-radius: 10px;
+      cursor: pointer; border: 2px solid var(--bleu);
+    }
+    button.accepter { background: var(--vert); color: var(--bleu); border-color: var(--vert); }
+    button.refuser { background: #fff; color: var(--bleu); }
+    button:disabled { opacity: .6; cursor: wait; }
+    button:focus-visible { outline: 3px solid var(--vert-fonce); outline-offset: 2px; }
+    .note { color: var(--gris); font-size: .92rem; }
+    .ok { background: var(--vert-clair); border-radius: 10px; padding: 14px; }
+    .erreur { color: var(--rouge); font-weight: 600; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header><strong>Ciblos</strong></header>
+  <main>
+    <div id="chargement"><p>Chargement de la demande…</p></div>
+
+    <div id="invalide" hidden>
+      <h1>Ce lien n'est plus valable</h1>
+      <p>Il a peut-être déjà été utilisé, ou un nouveau lien vous a été envoyé
+        depuis. Utilisez le lien du dernier e-mail reçu.</p>
+      <p>Si vous avez déjà répondu, vous n'avez rien d'autre à faire.</p>
+    </div>
+
+    <div id="expire" hidden>
+      <h1>Ce lien a expiré</h1>
+      <p>Les liens sont valables 7 jours. Votre enfant peut vous en renvoyer un
+        nouveau depuis l'écran Profil de l'application Ciblos.</p>
+    </div>
+
+    <div id="demande" hidden>
+      <h1>Votre accord est demandé</h1>
+      <p>Votre enfant, inscrit sous le pseudo <strong id="pseudo"></strong>, a créé
+        un compte sur <strong>Ciblos</strong>, une application de suivi pour le
+        tir sportif. Comme il a moins de 15 ans, il a besoin de votre accord.</p>
+      <p>Si vous acceptez&nbsp;:</p>
+      <ul>
+        <li>il pourra utiliser les fonctions de partage de l'application, après
+          validation de sa licence par un responsable de son club&nbsp;;</li>
+        <li>son profil, ses scores et ses publications restent visibles seulement
+          par ses amis : il ne peut pas les rendre publics&nbsp;;</li>
+        <li>il n'apparaît pas dans la recherche et n'a pas de messagerie privée.</li>
+      </ul>
+      <p>Si vous refusez, son compte reste bloqué et ne peut rien partager.</p>
+      <p class="note">Ciblos est en cours de développement. La politique de
+        confidentialité complète sera publiée avant l'ouverture de
+        l'application au public.</p>
+
+      <div class="actions" id="choix">
+        <button class="accepter" type="button" data-accepter="true">J'accepte</button>
+        <button class="refuser" type="button" data-accepter="false">Je refuse</button>
+      </div>
+
+      <div id="confirmation" hidden>
+        <p id="confirmation-texte"></p>
+        <div class="actions">
+          <button class="accepter" type="button" id="confirmer">Confirmer</button>
+          <button class="refuser" type="button" id="annuler">Annuler</button>
+        </div>
+      </div>
+      <p class="erreur" id="erreur" role="alert" hidden></p>
+    </div>
+
+    <div id="termine" hidden>
+      <h1>Merci, votre réponse est enregistrée</h1>
+      <p class="ok" id="termine-texte"></p>
+      <p>Vous pouvez fermer cette page.</p>
+    </div>
+  </main>
+
+  <script src="config.js"></script>
+  <script>
+    (function () {
+      "use strict";
+      var cfg = window.CIBLOS_CONFIG;
+      // Le lien est après « # » : il n'est jamais envoyé à l'hébergeur de la page.
+      var jeton = (window.location.hash || "").replace(/^#/, "");
+      if (jeton) {
+        history.replaceState(null, "", window.location.pathname);
+      }
+      var choixAccepter = null;
+
+      function montrer(id) {
+        ["chargement", "invalide", "expire", "demande", "termine"].forEach(function (b) {
+          document.getElementById(b).hidden = (b !== id);
+        });
+      }
+
+      function appeler(fonction, donnees) {
+        return fetch(cfg.supabaseUrl + "/rest/v1/rpc/" + fonction, {
+          method: "POST",
+          headers: { "apikey": cfg.publishableKey, "Content-Type": "application/json" },
+          body: JSON.stringify(donnees)
+        }).then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (corps) {
+            if (!r.ok) {
+              var message = (corps && corps.code === "P0001" && corps.message)
+                ? corps.message
+                : "Une erreur est survenue. Réessayez dans quelques minutes.";
+              throw new Error(message);
+            }
+            return corps;
+          });
+        });
+      }
+
+      function erreur(texte) {
+        var e = document.getElementById("erreur");
+        e.textContent = texte;
+        e.hidden = false;
+      }
+
+      if (!/^[0-9a-f]{64}$/.test(jeton)) {
+        montrer("invalide");
+        return;
+      }
+
+      appeler("parental_consent_request", { p_token: jeton }).then(function (demande) {
+        if (!demande) { montrer("invalide"); return; }
+        if (demande.status === "expired") { montrer("expire"); return; }
+        if (demande.status !== "pending") { montrer("invalide"); return; }
+        document.getElementById("pseudo").textContent = demande.username;
+        montrer("demande");
+      }).catch(function () {
+        montrer("demande");
+        document.getElementById("choix").hidden = true;
+        erreur("Impossible de charger la demande. Vérifiez votre connexion et rechargez la page.");
+      });
+
+      document.querySelectorAll("#choix button").forEach(function (b) {
+        b.addEventListener("click", function () {
+          choixAccepter = b.getAttribute("data-accepter") === "true";
+          document.getElementById("confirmation-texte").textContent = choixAccepter
+            ? "Vous confirmez donner votre accord ?"
+            : "Vous confirmez refuser ? Le compte de votre enfant restera bloqué.";
+          document.getElementById("choix").hidden = true;
+          document.getElementById("confirmation").hidden = false;
+          document.getElementById("erreur").hidden = true;
+        });
+      });
+
+      document.getElementById("annuler").addEventListener("click", function () {
+        document.getElementById("confirmation").hidden = true;
+        document.getElementById("choix").hidden = false;
+      });
+
+      document.getElementById("confirmer").addEventListener("click", function () {
+        var bouton = this;
+        bouton.disabled = true;
+        appeler("decide_parental_consent", { p_token: jeton, p_accept: choixAccepter })
+          .then(function (statut) {
+            document.getElementById("termine-texte").textContent = statut === "accepted"
+              ? "Vous avez donné votre accord. Votre enfant pourra utiliser le partage dès que son club aura validé sa licence."
+              : "Vous avez refusé. Le compte de votre enfant reste bloqué.";
+            montrer("termine");
+          })
+          .catch(function (e) {
+            bouton.disabled = false;
+            erreur(e.message);
+          });
+      });
+    })();
+  </script>
+</body>
+</html>
